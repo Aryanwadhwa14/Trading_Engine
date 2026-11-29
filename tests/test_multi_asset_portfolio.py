@@ -193,3 +193,59 @@ def test_single_symbol_regression_matches_single_engine(tmp_path):
     assert single_trades.iloc[0]["Units"] == port_trades.iloc[0]["Units"]
     assert single_trades.iloc[0]["PnL ($)"] == pytest.approx(port_trades.iloc[0]["PnL ($)"], abs=0.01)
 
+
+def test_multi_day_swing_holds_overnight_until_target(tmp_path):
+    """When CLOSE_EOD=False, positions are held overnight across day boundaries until SL/TP."""
+    # Day 1: 8 bars (signal on bar 7), Day 2: 2 bars (enters bar 8 open, hits TP on bar 9)
+    day1 = pd.date_range("2026-05-01 15:00:00", periods=8, freq="15min", tz="America/New_York")
+    day2 = pd.date_range("2026-05-04 09:30:00", periods=3, freq="15min", tz="America/New_York")
+    timestamps = day1.append(day2)
+
+    # Bar 6 (day1): between EMAs -> Bar 7 (day1): breaks above fast EMA (signal)
+    # Bar 8 (day2 open): enters -> Bar 9 (day2): stays between SL/TP (holds overnight if day3) -> Bar 10: hits TP
+    opens  = [100.0] * 6 + [100.0, 106.0, 108.0, 108.5, 110.0]
+    highs  = [102.0] * 6 + [103.0, 110.0, 112.0, 112.0, 140.0]
+    lows   = [98.0]  * 6 + [99.0,  105.0, 107.0, 107.0, 109.0]
+    closes = [100.0] * 6 + [102.0, 108.0, 109.0, 110.0, 135.0]
+    vols   = [1000] * 11
+
+    df = pd.DataFrame(
+        {"open": opens, "high": highs, "low": lows, "close": closes, "volume": vols},
+        index=timestamps,
+    )
+    df["ema_fast"] = 105.0
+    df["ema_slow"] = 95.0
+    df["atr"] = 2.0
+
+    # Also test a trade entered on Day 1 (bar 7) that crosses Day 1 -> Day 2 EOD without closing
+    day1_early = pd.date_range("2026-05-01 14:30:00", periods=9, freq="15min", tz="America/New_York")
+    day2_late = pd.date_range("2026-05-04 09:30:00", periods=2, freq="15min", tz="America/New_York")
+    df.index = day1_early.append(day2_late)
+
+    cfg = {
+        "INITIAL_BALANCE": 10000.0,
+        "RISK_PERCENT": 0.01,
+        "COMMISSION_RATE": 0.0,
+        "SLIPPAGE_BPS": 0.0,
+        "SINGLE_TICKER": "SWING",
+        "TIMEFRAME": "15m",
+        "ENABLE_S1": True,
+        "ENABLE_S2": False,
+        "ENABLE_S3": False,
+        "ENABLE_S4": False,
+        "ENTRY_TIMING": "next_bar",
+        "CLOSE_EOD": False,
+        "CLOSE_POSITIONS_AT_END": True,
+        "UPLOAD_TO_SHEETS": False,
+        "RUN_DIR": str(tmp_path),
+        "EMA_FAST": 26,
+        "EMA_SLOW": 55,
+    }
+
+    trades = run_backtest(df, cfg, "2026-05-01", "2026-05-04")
+    assert len(trades) == 1
+    assert trades.iloc[0]["Exit Reason"] == "TP Hit"
+    assert "2026-05-01" in str(trades.iloc[0]["Trade Date"])
+    assert "2026-05-04" in str(trades.iloc[0]["Exit Time"])
+
+

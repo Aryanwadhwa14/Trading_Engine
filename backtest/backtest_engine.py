@@ -30,6 +30,7 @@ def run_backtest(df, config, start_date, end_date):
     commission_rate = float(config.get("COMMISSION_RATE", 0.0))
     slippage_bps = float(config.get("SLIPPAGE_BPS", 0.0))
     stop_target_conflict = config.get("STOP_TARGET_CONFLICT", "stop_first")
+    close_eod = bool(config.get("CLOSE_EOD", False))
     close_at_end = bool(config.get("CLOSE_POSITIONS_AT_END", True))
 
     trade_log = []
@@ -45,13 +46,10 @@ def run_backtest(df, config, start_date, end_date):
         low = float(row["low"])
         bar_close = float(row["close"])
 
-        # Check if current candle is the last one of the day
-        is_last_candle = False
-        if i < len(df) - 1:
-            if row.name.date() != df.iloc[i+1].name.date():
-                is_last_candle = True
-        else:
-            is_last_candle = True
+        # Close at daily EOD only if CLOSE_EOD=True; close on final bar of dataset if CLOSE_POSITIONS_AT_END=True
+        is_eod = (i < len(df) - 1) and (row.name.date() != df.iloc[i+1].name.date())
+        is_final = (i == len(df) - 1)
+        is_last_candle = (is_eod and close_eod) or (is_final and close_at_end)
 
         # ── 1. Causal Entry from Pending Signal (Next-Bar Execution) ─────────
         if ledger.is_flat and pending_signal is not None and entry_timing == "next_bar":

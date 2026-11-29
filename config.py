@@ -37,7 +37,8 @@ CONFIG = {
     "SLIPPAGE_BPS": 5.0,                # 5 bps adverse slippage on market/stop/EOD fills
     "ENTRY_TIMING": "next_bar",         # "next_bar" (causal) or "same_bar" (legacy)
     "STOP_TARGET_CONFLICT": "stop_first",
-    "CLOSE_POSITIONS_AT_END": True,
+    "CLOSE_EOD": False,                 # False = multi-day swing (hold overnight until SL/TP); True = intraday EOD close
+    "CLOSE_POSITIONS_AT_END": True,     # Close any open position on the final bar of the backtest
 
     # STRATEGY CONFIG
     "ENABLE_S1": True,

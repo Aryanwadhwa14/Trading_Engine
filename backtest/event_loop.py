@@ -77,6 +77,7 @@ def run_portfolio_backtest(
     commission_rate = float(config.get("COMMISSION_RATE", 0.0))
     slippage_bps = float(config.get("SLIPPAGE_BPS", 0.0))
     stop_target_conflict = config.get("STOP_TARGET_CONFLICT", "stop_first")
+    close_eod = bool(config.get("CLOSE_EOD", False))
     close_at_end = bool(config.get("CLOSE_POSITIONS_AT_END", True))
 
     limits = PortfolioRiskConfig(
@@ -103,8 +104,8 @@ def run_portfolio_backtest(
         flags = [False] * n
         for idx in range(n):
             if idx == n - 1:
-                flags[idx] = True
-            elif df_sym.index[idx].date() != df_sym.index[idx + 1].date():
+                flags[idx] = close_at_end
+            elif close_eod and df_sym.index[idx].date() != df_sym.index[idx + 1].date():
                 flags[idx] = True
         last_candle_flags[sym] = flags
 
