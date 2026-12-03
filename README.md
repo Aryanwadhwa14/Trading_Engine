@@ -1,563 +1,188 @@
-# Trading Engine – Algorithmic Trading Research & Signal System
+# Trading Engine — Quantitative Research & Algorithmic Trading Platform
 
-## Overview
+**Trading Engine** is a modular Python quantitative research and backtesting platform. It is designed around **causal simulation, risk-based position sizing, realistic transaction costs, portfolio-level accounting, and walk-forward validation**.
 
-**Trading Engine** is a modular algorithmic trading research system built to research, test, and eventually deploy rule-based trading strategies — starting with EMA-based setups.
-
-The system is designed around a clean **separation of concerns** — data flows in one direction, each layer does exactly one job:
-
-| Layer | What It Does |
-|---|---|
-| `data/` | Fetches and cleans historical or live market price data |
-| `indicators/` | Calculates technical indicators (EMA, ATR) from price data |
-| `strategies/` | Generates trade signals (LONG / SHORT / None) |
-| `backtest/` | Simulates trades on historical data and produces performance stats |
-| `forward_test/` | Runs strategy on live data without real money (paper trading) |
-| `upload/` | Uploads backtest results (trade logs + summary rows) to Google Sheets |
-| `alerts/` | Sends trade signals directly to Telegram |
-| `config.py` | Central settings file — change everything from one place |
-| `main.py` | Entry point — orchestrates the full pipeline |
-| `upload.py` | Standalone CLI to upload past backtest runs to Google Sheets |
-
-Currently active: **EMA Pullback Strategy** with 4 sub-strategies (2 trend + 2 scalp).
+> [!NOTE]
+> This is a research and backtesting platform—it does not guarantee profitable trading, and live broker execution is disabled by default.
 
 ---
 
-# Setup
+## Core Capabilities (Implemented)
 
-## 1. Install dependencies
+| Layer | Module(s) | Responsibility |
+|---|---|---|
+| **Data & Validation** | `data/historical_loader.py`, `data/live_data_loader.py`, `data/validation.py` | Loads Polygon CSVs or `yfinance` data; enforces canonical OHLCV schema, positive prices, monotonic timestamps, and no silent forward-filling |
+| **Indicators** | `indicators/ema.py`, `indicators/atr.py` | Causal EMA (`adjust=False`) and True Range / ATR calculations |
+| **Strategy Engine** | `strategies/base.py`, `strategies/ema_pullback.py` | Emits typed `Signal` objects with explicit `signal_time` and `available_at` timestamps (4 EMA pullback/scalp setups, S1–S4) |
+| **Risk Management** | `risk/position_sizing.py`, `risk/portfolio_limits.py` | Deterministic `RISK_PERCENT` sizing (`risk_budget / stop_distance`), cash caps, `MAX_OPEN_POSITIONS`, `MAX_GROSS_EXPOSURE`, `MAX_SYMBOL_EXPOSURE`, and `MAX_DAILY_LOSS` halts |
+| **Execution Simulator** | `execution/fill_simulator.py` | Next-bar (`t+1` open) fills, configurable commissions & slippage, conservative gap-through-stop fills, and `stop_first` same-bar conflict resolution |
+| **Portfolio Ledger** | `portfolio/ledger.py` | Single source of truth for shared cash, multi-asset LONG/SHORT positions, gross vs. net P&L, fees, slippage, and mark-to-market equity |
+| **Backtesting & Analytics** | `backtest/backtest_engine.py`, `backtest/event_loop.py`, `backtest/performance.py` | Single-asset and chronological multi-asset portfolio backtests; outputs `trades.csv`, `equity_curve.csv`, `portfolio_summary.txt`, and `run_metadata.json` |
+| **Research & Validation** | `research/experiment_tracker.py`, `research/walk_forward.py`, `research/parameter_search.py` | Append-only JSONL experiment registry, chronological walk-forward splits with untouched holdout, robustness scoring, and cost sensitivity |
+| **Forward Scanner & Alerts** | `forward_test/forward_test_engine.py`, `alerts/telegram_bot.py` | Live candle scanner with signal deduplication and Telegram alerts *(signal scanner only; persistent paper broker planned for Phase 10)* |
+| **Reporting Sync** | `upload/tradelogs_update.py`, `upload.py` | Optional Google Sheets trade-log and summary uploader |
 
-This project uses **`uv`** as the package manager. Do **not** use `pip install -r requirements.txt` (it's way to slow bro). The python version is mentioned in `.python-version` file.
+---
+
+## Repository Structure
+
+```text
+Trading_Engine/
+├── main.py                      # CLI entry point (backtest / forward)
+├── config.py                    # Central run, risk, execution & strategy config
+├── data/                        # Historical/live loaders, Polygon downloader & OHLCV validation
+├── indicators/                  # EMA & ATR indicators
+├── strategies/                  # Typed Signal contract & EMA pullback strategy (S1–S4)
+├── risk/                        # Fractional risk sizing & portfolio exposure/loss limits
+├── execution/                   # Bar-based fill simulator (commissions, slippage, gaps)
+├── portfolio/                   # Multi-asset cash & position ledger
+├── backtest/                    # Single-asset engine, multi-asset event loop & performance analytics
+├── research/                    # Experiment registry, walk-forward validation & cost sensitivity
+├── forward_test/                # Live signal scanner loop
+├── alerts/                      # Telegram alert adapter
+├── upload/                      # Google Sheets adapter
+├── tests/                       # 55+ deterministic unit & integration tests (pytest)
+└── Docs_stuff/                  # system_design.md, phases.md, implementation_audit.md
+```
+
+---
+
+## System Architecture
+
+The engine follows a **modular monolith** design where market data, signal generation, risk management, execution simulation, and portfolio accounting are strictly decoupled:
+
+```mermaid
+flowchart TD
+    A["CLI / main.py + config.py"] --> B["Market Data Loaders (Polygon CSV / yfinance)"]
+    B --> C["OHLCV Validation (data/validation.py)"]
+    C --> D["Indicators & Features (EMA, ATR)"]
+    D --> E["Strategy Engine -> Typed Signal (available_at = t+1)"]
+    E --> F["Portfolio & Risk Gates (1% Risk Sizing + Exposure / Daily Loss Caps)"]
+    F --> G["Fill Simulator (Next-Bar Open, Fees, Slippage, Gap Stops)"]
+    G --> H["Portfolio Ledger (Shared Cash, Positions, Gross/Net P&L)"]
+    H --> I["Analytics & Research (Equity Curve, Sharpe, Walk-Forward, Registry)"]
+    H -.-> J["Optional Adapters (Telegram Alerts / Google Sheets)"]
+```
+
+### Key Design Principles
+- **Causal Execution:** Signals confirmed on bar `t` close carry `available_at = t+1` and cannot fill on bar `t` open or close.
+- **Risk Can Veto Signals:** Trades are rejected (`quantity = 0`) on invalid stops, insufficient cash, max open positions, gross/symbol exposure limits, or daily loss halts.
+- **Single Source of Truth:** `PortfolioLedger` reconciles `net_pnl = gross_pnl - slippage - fees` and `equity = cash + sum(marked_positions)`.
+- **Full System Design:** See [Docs_stuff/system_design.md](Docs_stuff/system_design.md) for domain models and low-level contracts.
+
+---
+
+## Quickstart
+
+### 1. Install Dependencies
+This project uses **`uv`** (Python `>= 3.13`):
 
 ```bash
 uv sync
 ```
 
-This reads `pyproject.toml`, resolves the lockfile, and installs all dependencies into the `.venv`.
-
-## 2. Configure environment
-
-Copy `.env.example` to `.env`/`.env.local` and fill in your credentials:
+### 2. Configure Environment (Optional for Backtesting)
+For Polygon data downloads, Telegram alerts, or Google Sheets uploads, copy `.env.example` to `.env`:
 
 ```bash
 cp .env.example .env
 ```
 
 ```env
-TELEGRAM_BOT_TOKEN=your_token_here
-TELEGRAM_CHAT_ID=your_chat_id_here
-GOOGLE_SERVICE_ACCOUNT_JSON={"type":"service_account",...}   # paste full JSON as one line
-POLYGON_API_KEY=your_polygon_api_key_here                    # required for downloading backtest data
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+GOOGLE_SERVICE_ACCOUNT_JSON=
+POLYGON_API_KEY=
 ```
 
-## 3. Run
+> **Security note:** Never commit `.env` or credential files. `.env` is ignored by `.gitignore`.
 
-Use `uv run` instead of `python` to ensure the correct virtual environment is used:
+### 3. Run the Automated Test Suite
+All unit and integration tests use deterministic synthetic fixtures and require **no external APIs or keys**:
+
+```powershell
+# Windows PowerShell
+$env:PYTHONPATH=".venv\Lib\site-packages"
+python -m pytest tests -v
+```
 
 ```bash
-uv run main.py                          # uses MODE from config.py
-uv run main.py --mode backtest          # force backtest mode
-uv run main.py --mode forward           # force forward test mode
-uv run python data/download_polygon_data.py       # fetch historical data from Polygon.io
-uv run main.py --mode backtest --use_multi true   # multi-ticker backtest
-uv run upload.py                        # upload past runs to Google Sheets
+# Linux / macOS
+uv run pytest tests -v
 ```
+
+### 4. Run a Backtest
+```bash
+# Shared multi-asset portfolio backtest (uses MULTI_TICKER from config.py)
+.venv\Scripts\python.exe main.py --mode backtest --use_multi true
+
+# Single-ticker backtest (uses SINGLE_TICKER from config.py)
+.venv\Scripts\python.exe main.py --mode backtest --use_multi false
+```
+
+Outputs are saved under `results/NN_run/` (`trades.csv`, `equity_curve.csv`, `portfolio_summary.txt`, `run_metadata.json`).
 
 ---
 
-# System Architecture
+## Engineering Roadmap
 
-```
-trading_engine/
-│
-├── data/
-│   ├── download_polygon_data.py    ← fetches historical data from Polygon.io
-│   ├── historical_loader.py        ← loads local CSV data for backtesting
-│   ├── live_data_loader.py         ← fetches latest candles for paper trading
-│
-├── indicators/
-│   ├── ema.py                      ← Exponential Moving Average
-│   ├── atr.py                      ← Average True Range (volatility)
-│
-├── strategies/
-│   ├── ema_pullback.py             ← 4-strategy signal engine
-│   ├── ema_strategy.md             ← Full strategy documentation
-│
-├── backtest/
-│   ├── backtest_engine.py          ← Simulates trades on historical data
-│   ├── backtest_engine.md          ← Full engine documentation
-│
-├── forward_test/
-│   ├── forward_test_engine.py      ← Live paper trading loop
-│
-├── upload/
-│   ├── __init__.py
-│   ├── tradelogs_update.py         ← Google Sheets upload logic
-│
-├── alerts/
-│   ├── telegram_bot.py             ← Sends trade signals to Telegram
-│
-├── utils/
-│   ├── market_schedule.py          ← US/India market open/close check
-│   ├── logger.py                   ← Centralised loguru logger
-│
-├── config.py                       ← All settings in one place
-├── main.py                         ← Entry point — runs the full pipeline
-├── upload.py                       ← Standalone Sheets uploader CLI
-└── README.md
-```
-
----
-
-# Core System Flow
-
-```
-Market Data  (historical_loader / live_data_loader)
-     │
-     ▼
-Indicators   (ema.py → ema_fast, ema_slow columns)
-     │        (atr.py → atr column)
-     ▼
-Strategy     (ema_pullback.py → signal dict or None)
-     │
-     ▼
-Backtest     (backtest_engine.py → candle-by-candle simulation)
-     │
-     ▼
-Results      (trades.csv + trades_summary.txt per strategy per ticker)
-     │
-     ▼
-Upload       (tradelogs_update.py → Google Sheets trade log tab + strategy row)
-```
-
----
-
-# Configuration System — `config.py`
-
-All system parameters live in one place. Change here — no need to touch strategy or engine code.
-
-```python
-from datetime import datetime, timedelta
-
-end_date   = datetime.now()
-start_date = end_date - timedelta(days=60)   # rolling 60-day window
-
-CONFIG = {
-
-    # ── ASSET CONFIG ────────────────────────────────────────────────────────
-    "USE_MULTI":    True,          # True = multi-ticker run, False = single ticker
-    "SINGLE_TICKER": "NVDL",      # used when USE_MULTI = False
-    "MULTI_TICKER": [              # full list for multi-ticker runs
-        "NVDA", "MSFT", "AAPL", "NVDL", "TQQQ", "TSLA",
-        "AMD",  "MU",   "SNDK", "SOXL", "SNXX",
-        "JPM",  "V",    "MS",   "AXP",
-        "XOM",  "OXY",  "CVX"
-    ],
-    "TIMEFRAME": "5m",             # candle interval (1m, 5m, 15m, 1h, 1d …)
-
-    # ── DATE RANGE (Backtest) ────────────────────────────────────────────────
-    "START_DATE": start_date.strftime("%Y-%m-%d"),
-    "END_DATE":   end_date.strftime("%Y-%m-%d"),
-
-    # ── INDICATORS ───────────────────────────────────────────────────────────
-    "EMA_FAST":   26,
-    "EMA_SLOW":   55,
-    "ATR_PERIOD": 14,              # kept for future use
-    "INDICATORS": "EMA 26/55",    # label written to trade log & strategy sheet
-    "MARKET":     "US",           # written to trade log & strategy sheet
-
-    # ── CAPITAL & RISK ───────────────────────────────────────────────────────
-    "INITIAL_BALANCE": 10000,     # starting capital ($)
-    "RISK_PERCENT":    0.01,      # 1% risk per trade (future position sizing)
-
-    # ── STRATEGY CONFIG ──────────────────────────────────────────────────────
-    "ENABLE_S1": True,            # Trend Long
-    "ENABLE_S2": True,            # Trend Short
-    "ENABLE_S3": False,           # Scalp Short (Red-Red-Red)
-    "ENABLE_S4": False,           # Scalp Long  (Green-Red-Green)
-    "TREND_RR":  2.0,             # Risk:Reward for trend trades
-    "SCALP_RR":  1.2,             # Risk:Reward for scalp trades
-
-    # ── OUTPUT CONTROL ───────────────────────────────────────────────────────
-    "SAVE_RESULTS":   True,
-    "RESULTS_FOLDER": "results",
-
-    # ── MODE ─────────────────────────────────────────────────────────────────
-    "MODE": "backtest",           # "backtest" or "forward"
-
-    # ── GOOGLE SHEETS UPLOAD ─────────────────────────────────────────────────
-    "UPLOAD_TO_SHEETS":   False,  # True = auto-upload after every backtest run
-                                  # False = skip (upload manually via upload.py)
-    "STRATEGY_SHEET_ID":   "11dMzBHzDPkDgPYgDwdf9xAMu5-9OxtiVlCfJx08Miq0",
-    "STRATEGY_SHEET_NAME": "Strategy Sheet 2 months",
-    "TRADE_LOG_SHEET_ID":  "1ScmIPXicEoS_Jlk05tYAinPQDGXTd4HmlIuSJZGSfk8",
-    "TRADE_LOG_SHEET_NAME": "",   # not used — tab name = folder name at runtime
-}
-```
-
-### Config quick-reference
-
-| Key | Type | What it controls |
+| Phase | Scope | Status |
 |---|---|---|
-| `USE_MULTI` | bool | Single vs multi-ticker mode |
-| `SINGLE_TICKER` | str | Ticker when `USE_MULTI = False` |
-| `MULTI_TICKER` | list | All tickers for multi-ticker runs |
-| `TIMEFRAME` | str | Candle interval passed to yfinance |
-| `START_DATE` / `END_DATE` | str | Backtest date window (auto-computed as rolling 60 days) |
-| `EMA_FAST` / `EMA_SLOW` | int | EMA periods |
-| `INDICATORS` | str | Label written to CSV + Sheets |
-| `MARKET` | str | Market label written to CSV + Sheets |
-| `INITIAL_BALANCE` | int | Starting capital for PnL calculation |
-| `ENABLE_S1..S4` | bool | Toggle individual strategies on/off |
-| `TREND_RR` / `SCALP_RR` | float | Risk:Reward multiplier per trade type |
-| `MODE` | str | `"backtest"` or `"forward"` |
-| `UPLOAD_TO_SHEETS` | bool | Auto-upload to Sheets after backtest |
-| `STRATEGY_SHEET_ID` | str | Google Sheet ID for strategy summary |
-| `TRADE_LOG_SHEET_ID` | str | Google Sheet ID for raw trade logs |
+| **0** | Repository audit & test scaffold (`Docs_stuff/implementation_audit.md`) | Done |
+| **1** | Deterministic `RISK_PERCENT` position sizing (`risk/position_sizing.py`) | Done |
+| **2** | Strict OHLCV data validation & ATR warm-up fix (`data/validation.py`) | Done |
+| **3** | Typed `Signal` contract & causal next-bar execution (`strategies/base.py`) | Done |
+| **4** | Fill simulator, commissions, slippage, gap stops & ledger (`execution/`, `portfolio/`) | Done |
+| **5** | Performance analytics, drawdown, Sharpe & run metadata (`backtest/performance.py`) | Done |
+| **6** | Chronological shared multi-asset portfolio & risk limits (`backtest/event_loop.py`) | Done |
+| **7** | Experiment registry, walk-forward validation & cost sensitivity (`research/`) | Done |
+| **8** | **ML Research Lane** (`ml/` — causal features, purged splits, `scikit-learn` baselines) | **Up Next** |
+| **9** | **Factor Research & Regimes** (causal Markov/HMM regime filters & ablation) | Planned |
+| **10** | **Persistent Paper Trading** (SQLite order/fill state & `PaperBroker`) | Planned |
+| **11** | Optional live broker adapter (explicit owner approval required) | Out of scope |
 
 ---
 
-# Running Scripts
+## Assumptions & Known Limitations
 
-## `main.py` — Primary entry point
-
-```bash
-# Run using MODE set in config.py
-uv run main.py
-
-# Override mode via CLI flag
-uv run main.py --mode backtest
-uv run main.py --mode forward
-
-# Override multi-ticker toggle
-uv run main.py --mode backtest --use_multi true
-uv run main.py --mode backtest --use_multi false
-```
-
-## `upload.py` — Standalone Google Sheets uploader
-
-Used to manually upload past backtest runs (or selectively upload without rerunning backtests).
-
-```bash
-# Upload ALL runs in results/
-uv run upload.py
-
-# Upload a specific run folder
-uv run upload.py --run results/01_run
-
-# Upload only one ticker from a run
-uv run upload.py --run results/01_run --ticker nvdl
-
-# Override the strategy sheet name
-uv run upload.py --sheet "Strategy Sheet 2 months"
-
-# Dry-run: see what would be uploaded without writing anything
-uv run upload.py --dry-run
-
-# Combine flags
-uv run upload.py --run results/01_run --ticker aapl --dry-run
-```
+- **Bar-Based Simulation:** Entries execute on `t+1` open; intrabar stop/target conflicts default to conservative `stop_first` and flag `ambiguous_bar = True`.
+- **Transaction Costs:** Default `config.py` assumes `5 bps` commission per side and `5 bps` adverse slippage on market/stop/EOD fills (`0` slippage on limit take-profits).
+- **Data Feeds:** Local backtests use Polygon-derived CSVs; `forward_test` uses `yfinance` (subject to free-tier delays/limits).
+- **No Guaranteed Alpha:** Historical/walk-forward results are descriptive research evidence, not financial advice.
 
 ---
 
-# Backtesting Engine
+## Contributing (Open-Source Developers)
 
-```
-backtest/
-    backtest_engine.py
-    backtest_engine.md   ← Full engine documentation
-```
+Contributions are welcome—especially from developers with hands-on experience in **Python, pandas/NumPy, `scikit-learn`, time-series ML, and `pytest`**.
 
-The backtesting engine **replays historical data candle by candle** and simulates exactly what would happen if the strategy were live.
+### High-Impact Areas Open for Contribution
+1. **Phase 8 — Time-Series ML (`ml/`):**
+   - Causal feature engineering (ATR ratios, EMA spreads, volatility/volume features with zero future leakage).
+   - Purged & embargoed walk-forward splits for overlapping forward-return labels.
+   - `scikit-learn` baseline classifiers/regressors (logistic regression, tree baselines) to filter low-conviction setups.
+2. **Phase 9 — Regime & Factor Research:**
+   - Causal Markov-chain / HMM regime detection (filtered state probabilities only—no retrospective smoothing).
+   - Feature & factor ablation benchmarks.
+3. **Phase 10 — Paper Broker & Persistence:**
+   - SQLite-backed `PaperBroker` with idempotent order keys and restart reconciliation.
+4. **Data Adapters & Tests:**
+   - Additional market data provider adapters under `data/providers/` and edge-case tests.
 
-### How it works
-
-```
-1. Loop through every candle (starting from candle 5)
-2. If no position → ask strategy for a signal
-3. If signal → enter trade (record entry, SL, TP, units)
-4. If LONG → check: low hit SL? high hit TP? last candle of day?
-5. If SHORT → check: high hit SL? low hit TP? last candle of day?
-6. On any exit → log trade with full details
-7. After all candles → compute summary stats
-```
-
-### Output structure
-
-Each backtest run creates a numbered folder under `results/`:
-
-```
-results/
-  01_run/
-    nvdl_results(2026-02-28 - 2026-04-29)/
-      strategy 1/
-        trades.csv            ← every trade, all columns
-        trades_summary.txt    ← performance summary
-      strategy 2/
-        trades.csv
-        trades_summary.txt
-    aapl_results(2026-02-28 - 2026-04-29)/
-      strategy 1/
-        ...
-  02_run/
-    ...
-```
-
-### trades.csv schema
-
-| Column | Description |
-|---|---|
-| Trade Date | Calendar date of trade entry |
-| Ticker | Asset symbol |
-| Market | Market label (e.g. `US`) |
-| Timeframe | Candle interval |
-| Side | `LONG` or `SHORT` |
-| Trade Type | `TREND` or `SCALP` |
-| Strategy No | 1 / 2 / 3 / 4 |
-| Indicators | Indicator label (e.g. `EMA 26/55`) |
-| Units | Number of shares traded |
-| Entry Time | Entry timestamp (PST) |
-| Entry Price | Entry price (rounded to 2 dp) |
-| Stop Loss | SL price |
-| Take Profit | TP price |
-| Exit Time | Exit timestamp (PST) |
-| Exit Price | Exit price |
-| Duration (min) | Trade duration in minutes |
-| Entry Reason | Human-readable signal trigger |
-| Exit Reason | `SL Hit` / `TP Hit` / `EOD Close` |
-| PnL ($) | Dollar profit/loss |
-| Return % | % return on entry price |
-| Result | `WIN` or `LOSS` |
-
-### Performance metrics (trades_summary.txt)
-
-```
-Total Trades    Win Rate       Net Profit
-Wins / Losses   Avg Win ($)    Avg Loss ($)
-Max Win ($)     Max Loss ($)   Final Balance ($)
-Avg Units
-```
-
-📄 **See full engine docs:** [`backtest/backtest_engine.md`](backtest/backtest_engine.md)
+### How to Contribute
+1. **Read the Architecture Docs:** Review [Docs_stuff/system_design.md](Docs_stuff/system_design.md) and [Docs_stuff/phases.md](Docs_stuff/phases.md) before making architectural changes.
+2. **Fork & Branch:** Create a focused branch (e.g. `feat/ml-feature-pipeline` or `fix/atr-edge-case`).
+3. **Follow Core Principles:**
+   - Keep strategy signal logic separate from execution, risk, and reporting side effects.
+   - Never introduce look-ahead bias or random time-series shuffling.
+   - Write deterministic `pytest` unit tests using synthetic fixtures (no live API calls in unit tests).
+4. **Verify Before Opening a PR:**
+   - Ensure `python -m pytest tests -v` passes with zero regressions.
+   - Do not commit `.env`, API keys, or generated `results/` artifacts.
+5. **Open a Pull Request:** Describe what changed, why, how you tested it, and any assumptions or limitations.
 
 ---
 
-# Google Sheets Upload
-
-The upload system writes results to two separate spreadsheets after a backtest run.
-
-## How it works
-
-```
-backtest_engine.py
-    │
-    ├─ (after each strategy CSV is saved)
-    │
-    ├── upload_trade_log_tab()    → Trade Log Sheet
-    │     tab name = folder name  (e.g. nvdl_results(2026-02-28 - 2026-04-29))
-    │     writes: full trades.csv content (header + all rows)
-    │
-    └── append_strategy_row()    → Strategy Sheet
-          finds last filled row → appends one summary row below it
-```
-
-## Strategy Sheet columns
-
-| Col | Field | Source |
-|---|---|---|
-| A | Ticker | trades.csv |
-| B | Market | `config["MARKET"]` |
-| C | Category | *(blank — fill manually)* |
-| D | Type | trades.csv (`Trade Type`) |
-| E | Indicators | `config["INDICATORS"]` |
-| F | Strategy (Updated) | Strategy number |
-| G | Backtest %age | Win rate % |
-| H | PnL $ | Net profit |
-| I | Return % | Net PnL / initial balance |
-| J | Backtesting Trade logs | Local file path to trades.csv |
-| K | Backtesting Summary | Local file path to trades_summary.txt |
-| L | Paper trading result | *(blank — fill manually)* |
-| M | Actual Trading Result | *(blank — fill manually)* |
-
-## Auto-upload toggle
-
-```python
-# config.py
-"UPLOAD_TO_SHEETS": True    # uploads automatically after every backtest
-"UPLOAD_TO_SHEETS": False   # skips — use upload.py to upload manually later
-```
-
-## Auth
-
-Reads `GOOGLE_SERVICE_ACCOUNT_JSON` from `.env` as a raw JSON string (service account credentials from Google Cloud Console).
-
----
-
-# Strategy Layer
-
-```
-strategies/
-    ema_pullback.py
-    ema_strategy.md   ← Full strategy documentation
-```
-
-Generates **trade signals only** — never executes anything.
-
-Implements **4 sub-strategies**:
-
-| # | Side | Type | Trigger | RR |
-|---|---|---|---|---|
-| S1 | LONG | Trend | Candle between EMAs → breaks above EMA Fast | 2.0 |
-| S2 | SHORT | Trend | Candle between EMAs → breaks below EMA Fast | 2.0 |
-| S3 | SHORT | Scalp | 3 consecutive red candles crossing down through EMAs | 1.2 |
-| S4 | LONG | Scalp | Green-Red-Green pattern crossing up through EMAs | 1.2 |
-
-Toggle strategies individually in config:
-
-```python
-"ENABLE_S1": True,
-"ENABLE_S2": True,
-"ENABLE_S3": False,
-"ENABLE_S4": False,
-```
-
-Signal output:
-
-```python
-{
-    "signal":      "LONG" / "SHORT",
-    "type":        "trend" / "scalp",
-    "strategy_id": 1 / 2 / 3 / 4,
-    "entry":       price,
-    "stop_loss":   price,
-    "take_profit": price,
-    "reason":      "Prev Candle Between EMAs + Break Above EMA Fast"
-}
-```
-
-Returns `None` if no setup found.
-
-📄 **See full strategy docs:** [`strategies/ema_strategy.md`](strategies/ema_strategy.md)
-
----
-
-# Forward Testing Mode (Live)
-
-```
-forward_test/
-    forward_test_engine.py
-```
-
-```bash
-uv run main.py --mode forward
-```
-
-Runs an infinite loop — fetches live candles every `N` seconds (aligned to the next candle boundary), evaluates the strategy, and fires a Telegram alert if a signal is found.
-
-Key behaviours:
-- **Signal deduplication** — hashes signal direction + type + strategy ID + entry price to avoid duplicate alerts within the same candle
-- **Latency profiling** — logs fetch/compute/Telegram times to `latency/latency_logs.csv`
-- **Error resilience** — broad try/except keeps the loop alive through network hiccups
-
-📄 **See full docs:** [`forward_test/forward_test_engine.md`](forward_test/forward_test_engine.md)
-
----
-
-# Telegram Alert System — `alerts/telegram_bot.py`
-
-Sends signals to a Telegram chat when the forward test engine fires.
-
-Setup (one-time):
-1. Message `@BotFather` → `/newbot` → get `BOT_TOKEN`
-2. Send a message to the bot → fetch `CHAT_ID` via `getUpdates`
-3. Store both in `.env`
-
-Example alert:
-
-```
-TRADE SIGNAL
-
-Ticker:      NVDA
-Timeframe:   5m
-Strategy:    EMA 26/55 → Strategy 1
-
-Direction:   LONG
-Type:        Trend
-
-Entry:       912.50
-Stop Loss:   905.10
-Take Profit: 927.30
-```
-
----
-
-# Data Layer
-
-## `download_polygon_data.py` & `historical_loader.py`
-
-Backtesting uses high-quality historical data from **Polygon.io**.
-
-1. **Download**: Run `python data/download_polygon_data.py` to fetch data using your `POLYGON_API_KEY` and save it locally to `data/historical_csvs/`. It automatically respects Polygon's free-tier rate limits.
-2. **Load**: `historical_loader.py` reads these local CSV files and returns a standardised DataFrame:
-
-```
-datetime (index) | open | high | low | close | volume
-```
-
-Rules: index must be datetime, columns must be lowercase, data sorted oldest → newest.
-
-## `live_data_loader.py`
-
-Fetches the most recent candles for forward testing. Same output format as historical loader. Includes sufficient warm-up candles for EMA stability (EMA 55 needs ~200 candles).
-
----
-
-# Indicator Engine
-
-```
-indicators/
-    ema.py
-    atr.py
-```
-
-Columns added to DataFrame:
-
-```
-df["ema_fast"]   ← EMA(EMA_FAST)   e.g. EMA 26
-df["ema_slow"]   ← EMA(EMA_SLOW)   e.g. EMA 55
-df["atr"]        ← ATR(ATR_PERIOD) e.g. ATR 14
-```
-
-EMA uses `adjust=False` to match TradingView's standard EMA.
-
----
-
-# Development Roadmap
-
-| Phase | Module | Status |
-|---|---|---|
-| 1 | `data/historical_loader.py` | ✅ Done |
-| 2 | `indicators/ema.py`, `atr.py` | ✅ Done |
-| 3 | `strategies/ema_pullback.py` (S1–S4) | ✅ Done |
-| 4 | `backtest/backtest_engine.py` | ✅ Done |
-| 5 | `forward_test/forward_test_engine.py` | ✅ Done |
-| 6 | `alerts/telegram_bot.py` | ✅ Done |
-| 7 | `upload/tradelogs_update.py` + `upload.py` | ✅ Done |
-
----
-
-# Future Improvements
-
-- Walk-forward testing (avoid overfitting)
-- Portfolio backtesting (multiple assets simultaneously)
-- Multi-timeframe analysis (daily + 1h confluence)
-- Monte Carlo simulation (robustness testing)
-- Machine learning signal filters
-- Live trade execution via IBKR / Alpaca API
-- Link strategy sheet rows to trade log tabs dynamically
-
----
-
-# License
+## License
 
 MIT License
