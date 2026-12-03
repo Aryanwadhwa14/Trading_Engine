@@ -6,16 +6,16 @@ start_date = end_date - timedelta(days=30)
 CONFIG = {
 
     # ASSET CONFIG
-    "USE_MULTI": False,  # True for multi ticker, False for single ticker
+    "USE_MULTI": True,   # True for multi ticker, False for single ticker
     "SINGLE_TICKER": "NVDA", # single ticker for both backtest & forward test 
     
-    "MULTI_TICKER": ["MSFT", "AAPL","NVDL", "TQQQ", "TSLA", "AMD", "MU", "SNDK", "SOXL", "SNXX","JPM","V","MS","AXP","XOM","OXY","CVX"]                                   , # multi for backtest & forward test 
+    "MULTI_TICKER": ["AAPL", "MSFT", "NVDA", "TSLA"], # multi for backtest & forward test 
     "TIMEFRAME": "5m",
 
     
     # DATE RANGE (Backtest)
-    "START_DATE": start_date.strftime("%Y-%m-%d"),     
-    "END_DATE": end_date.strftime("%Y-%m-%d"),
+    "START_DATE": "2025-05-05",     
+    "END_DATE": "2026-05-04",
 
     # INDICATORS
     "EMA_FAST": 26,
@@ -59,7 +59,7 @@ CONFIG = {
     "MODE": "backtest",  # "backtest" or "forward"
 
     # Google Sheet upload
-    "UPLOAD_TO_SHEETS": True,           # set False to skip auto-upload after backtest
+    "UPLOAD_TO_SHEETS": False,          # set False to skip auto-upload after backtest
     "STRATEGY_SHEET_ID": "1nmjelTU6o6UXr4qgz4e8Fl5pohu4KCM5sc2X1u11N_U",
     "STRATEGY_SHEET_NAME": "trade sheets",
     
