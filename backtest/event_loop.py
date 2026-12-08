@@ -269,6 +269,12 @@ def run_portfolio_backtest(
             sym_cfg["SINGLE_TICKER"] = sym
             signal = generate_signal(current_df, sym_cfg)
 
+            ml_min_prob = config.get("ML_MIN_PROB")
+            if signal and ml_min_prob is not None and "ml_prob" in current_df.columns:
+                prob_val = current_df["ml_prob"].iloc[-1]
+                if pd.isna(prob_val) or float(prob_val) < float(ml_min_prob):
+                    signal = None
+
             if signal:
                 if entry_timing == "next_bar":
                     pending_signals[sym] = signal
