@@ -52,16 +52,13 @@ Trading_Engine/
 The engine follows a **modular monolith** design where market data, signal generation, risk management, execution simulation, and portfolio accounting are strictly decoupled:
 
 ```mermaid
-flowchart TD
-    A["CLI / main.py + config.py"] --> B["Market Data Loaders (Polygon CSV / yfinance)"]
-    B --> C["OHLCV Validation (data/validation.py)"]
-    C --> D["Indicators & Features (EMA, ATR)"]
-    D --> E["Strategy Engine -> Typed Signal (available_at = t+1)"]
-    E --> F["Portfolio & Risk Gates (1% Risk Sizing + Exposure / Daily Loss Caps)"]
-    F --> G["Fill Simulator (Next-Bar Open, Fees, Slippage, Gap Stops)"]
-    G --> H["Portfolio Ledger (Shared Cash, Positions, Gross/Net P&L)"]
-    H --> I["Analytics & Research (Equity Curve, Sharpe, Walk-Forward, Registry)"]
-    H -.-> J["Optional Adapters (Telegram Alerts / Google Sheets)"]
+flowchart LR
+    A["Market Data\n& Validation"] --> B["Indicators\n(EMA, ATR)"]
+    B --> C["Strategy\n(Signal t+1)"]
+    C --> D["Risk Gates\n(1% + Caps)"]
+    D --> E["Fill Sim\n(Fees + Slip)"]
+    E --> F["Ledger &\nAnalytics"]
+    F -.-> G["Telegram /\nSheets"]
 ```
 
 ### Key Design Principles
